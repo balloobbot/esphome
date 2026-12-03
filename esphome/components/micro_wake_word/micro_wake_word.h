@@ -19,9 +19,6 @@
 
 #include <freertos/event_groups.h>
 
-#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-#include "esphome/components/i2s_audio/speaker/i2s_audio_speaker_standard.h"
-#endif
 #include <frontend.h>
 #include <frontend_util.h>
 
@@ -53,7 +50,7 @@ class MicroWakeWord final : public Component
 #endif
 
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-  void set_playback_rejection(i2s_audio::I2SAudioSpeaker *speaker, WakeWordModel *target, WakeWordModel *reference,
+  void set_playback_rejection(microphone::MicrophoneSource *source, WakeWordModel *target, WakeWordModel *reference,
                               uint32_t window_ms);
 #endif
   void start();
@@ -170,27 +167,27 @@ class MicroWakeWord final : public Component
     uint32_t time_ms;
     uint32_t sequence;
   };
-  void receive_playback_(const uint8_t *pcm, size_t frames, const audio::AudioStreamInfo &format);
-  void process_playback_();
-  i2s_audio::I2SAudioSpeaker *playback_speaker_{};
+  void receive_playback_(const microphone::AudioCapture &capture);
+  void process_playback_(uint32_t microphone_ms);
+  Mutex capture_mutex_;
+  int64_t microphone_end_us_{};
+  uint32_t microphone_ms_{};
+  microphone::MicrophoneSource *playback_source_{};
   WakeWordModel *playback_target_{};
   WakeWordModel *playback_model_{};
   QueueHandle_t playback_queue_{};
   FrontendState playback_frontend_{};
-  // The speaker task owns the partial block and rate conversion state.
+  // Only the reference microphone callback writes the partial block.
   PlaybackBlock playback_block_{};
   size_t playback_fill_{};
-  int32_t playback_sum_{};
-  uint32_t playback_phase_{};
-  uint16_t playback_count_{};
-  uint32_t playback_rate_{};
-  uint32_t last_pcm_ms_{};
+  int64_t next_capture_us_{};
+  unsigned silent_blocks_{};
+  bool playback_source_started_{};
   uint32_t next_sequence_{};
   uint32_t matched_ms_{};
   uint32_t playback_window_ms_{};
   bool playback_matched_{};
   bool ignoring_playback_{};
-  std::atomic<bool> playback_audible_{};
   bool playback_above_{};
   bool playback_failed_{};
 #endif

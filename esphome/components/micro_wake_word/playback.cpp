@@ -2,87 +2,63 @@
 
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
 #include "esphome/core/hal.h"
+#include <esp_timer.h>
 #include "esphome/core/log.h"
 
 namespace esphome::micro_wake_word {
 
-void MicroWakeWord::set_playback_rejection(i2s_audio::I2SAudioSpeaker *speaker, WakeWordModel *target,
+void MicroWakeWord::set_playback_rejection(microphone::MicrophoneSource *source, WakeWordModel *target,
                                            WakeWordModel *reference, uint32_t window_ms) {
-  this->playback_speaker_ = speaker;
+  this->playback_source_ = source;
   this->playback_target_ = target;
   this->playback_model_ = reference;
   this->playback_model_->enable();
   this->playback_window_ms_ = window_ms;
 }
 
-void MicroWakeWord::receive_playback_(const uint8_t *pcm, size_t frames, const audio::AudioStreamInfo &format) {
-  const uint32_t now = millis();
-  const uint32_t rate = format.get_sample_rate();
-  const uint8_t width = format.samples_to_bytes(1);
-  const uint8_t channels = format.get_channels();
-  if (rate == 0 || rate > 384000 || width == 0 || width > 4 || channels == 0)
-    return;
-
-  // Clock the end of a word through the model, then stop feeding idle DMA silence.
-  if (now - this->last_pcm_ms_ > 1000 || rate != this->playback_rate_) {
-    if (pcm == nullptr)
-      return;
-    this->playback_rate_ = rate;
-    this->playback_phase_ = 0;
-    this->playback_sum_ = 0;
-    this->playback_count_ = 0;
-    this->playback_fill_ = 0;
+void MicroWakeWord::receive_playback_(const microphone::AudioCapture &capture) {
+  const size_t frames = capture.data.size() / sizeof(int16_t);
+  const auto *samples = reinterpret_cast<const int16_t *>(capture.data.data());
+  const int64_t start = capture.capture_time_us != 0
+                            ? capture.capture_time_us
+                            : esp_timer_get_time() - static_cast<int64_t>(frames) * 1000000 / 16000;
+  if (std::abs(start - this->next_capture_us_) > 2000) {
     ++this->playback_block_.sequence;
+    this->playback_fill_ = 0;
   }
-  if (pcm != nullptr)
-    this->last_pcm_ms_ = now;
-
-  for (size_t i = 0; i < frames; ++i) {
-    int32_t mono = 0;
-    if (pcm != nullptr) {
-      for (uint8_t c = 0; c < channels; ++c) {
-        if (width == 1) {
-          mono += static_cast<int8_t>(*pcm) * 256;
-        } else {
-          int16_t sample;
-          memcpy(&sample, pcm + width - sizeof(sample), sizeof(sample));
-          mono += sample;
-        }
-        pcm += width;
-      }
-      mono /= channels;
-    }
-    // Average the input frames covered by each 16 kHz output sample. Keep fractional
-    // phase across DMA writes for rates such as 44.1 kHz.
-    this->playback_sum_ += mono;
-    ++this->playback_count_;
-    this->playback_phase_ += 16000;
-    if (this->playback_phase_ < rate)
+  this->next_capture_us_ = start + static_cast<int64_t>(frames) * 1000000 / 16000;
+  for (size_t offset = 0; offset < frames;) {
+    size_t n = std::min(frames - offset, 160 - this->playback_fill_);
+    memcpy(this->playback_block_.samples + this->playback_fill_, samples + offset, n * sizeof(int16_t));
+    this->playback_fill_ += n;
+    offset += n;
+    if (this->playback_fill_ != 160)
       continue;
-    const int16_t sample = this->playback_sum_ / this->playback_count_;
-    this->playback_sum_ = 0;
-    this->playback_count_ = 0;
-    do {
-      this->playback_phase_ -= rate;
-      this->playback_block_.samples[this->playback_fill_++] = sample;
-      if (this->playback_fill_ == 160) {
-        this->playback_block_.time_ms = now;
-        // Never stall DMA for inference. A sequence gap invalidates stale model state.
-        xQueueSend(this->playback_queue_, &this->playback_block_, 0);
-        ++this->playback_block_.sequence;
-        this->playback_fill_ = 0;
-      }
-    } while (this->playback_phase_ >= rate);
+    this->playback_fill_ = 0;
+    auto &block = this->playback_block_;
+    block.time_ms = (start + static_cast<int64_t>(offset) * 1000000 / 16000) / 1000;
+    // Keep trailing silence long enough to flush the frontend, then skip inference until audio returns.
+    if (std::any_of(std::begin(block.samples), std::end(block.samples), [](int16_t s) { return s != 0; })) {
+      this->silent_blocks_ = 0;
+    }
+    if (this->silent_blocks_ < 100) {
+      xQueueSend(this->playback_queue_, &block, 0);
+      ++this->silent_blocks_;
+    }
+    ++block.sequence;
   }
 }
 
-void MicroWakeWord::process_playback_() {
+void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
   if (this->playback_queue_ == nullptr)
     return;
-  if (this->playback_matched_ && millis() - this->matched_ms_ > this->playback_window_ms_)
+  if (this->playback_matched_ && microphone_ms - this->matched_ms_ > this->playback_window_ms_)
     this->playback_matched_ = false;
   PlaybackBlock block;
-  for (unsigned i = 0; i < 8 && xQueueReceive(this->playback_queue_, &block, 0); ++i) {
+  for (unsigned i = 0; i < 8 && xQueuePeek(this->playback_queue_, &block, 0); ++i) {
+    if (static_cast<int32_t>(block.time_ms - microphone_ms) > 0)
+      break;
+    xQueueReceive(this->playback_queue_, &block, 0);
     if (block.sequence != this->next_sequence_) {
       FrontendReset(&this->playback_frontend_);
       this->playback_model_->restart_playback_stream();
@@ -110,7 +86,7 @@ void MicroWakeWord::process_playback_() {
       }
       if (!this->playback_model_->get_unprocessed_probability_status())
         continue;
-      const bool above = this->playback_model_->playback_detected() && this->playback_audible_.load();
+      const bool above = this->playback_model_->playback_detected();
       if (above) {
         // The microphone can recognize a later part of the same word. Keep the
         // window open while the outgoing word is still above threshold.

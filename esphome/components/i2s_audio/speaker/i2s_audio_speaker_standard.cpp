@@ -330,9 +330,6 @@ void I2SAudioSpeaker::run_speaker_task() {
           const size_t output_bytes = this->output_stream_info_.frames_to_bytes(frames_to_write);
 
           uint8_t *chunk = audio_source->mutable_data();
-#ifdef USE_I2S_AUDIO_PCM_LISTENER
-          this->pcm_callback_.call(chunk, frames_to_write, this->current_stream_info_);
-#endif
           size_t bw = 0;
 #ifdef USE_ESP32_VARIANT_ESP32
           if (widening) {
@@ -383,9 +380,6 @@ void I2SAudioSpeaker::run_speaker_task() {
       if (silence_bytes > 0) {
         size_t bw = 0;
         i2s_channel_write(this->tx_handle_, silence_buffer, silence_bytes, &bw, WRITE_TIMEOUT_TICKS);
-#ifdef USE_I2S_AUDIO_PCM_LISTENER
-        this->pcm_callback_.call(nullptr, this->output_stream_info_.bytes_to_frames(bw), this->current_stream_info_);
-#endif
         if (bw != silence_bytes) {
           // Same descriptor-alignment hazard as a partial real-audio write.
           ESP_LOGE(TAG, "Partial DMA write (%u of %u bytes), resyncing DMA lockstep", (unsigned) bw,

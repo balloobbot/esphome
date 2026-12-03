@@ -10,7 +10,6 @@ from esphome.bundle import add_bundle_file
 import esphome.codegen as cg
 from esphome.components import esp32, microphone, ota, psram
 from esphome.components.http_request import validate_url
-from esphome.components.i2s_audio.speaker import I2SAudioSpeaker
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_FILE,
@@ -24,7 +23,6 @@ from esphome.const import (
     CONF_RAW_DATA_ID,
     CONF_REF,
     CONF_REFRESH,
-    CONF_SPEAKER,
     CONF_TASK_STACK_IN_PSRAM,
     CONF_TYPE,
     CONF_URL,
@@ -461,7 +459,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_PLAYBACK_REJECTION): cv.Schema(
                 {
                     cv.Required(CONF_MODEL): cv.use_id(WakeWordModel),
-                    cv.Required(CONF_SPEAKER): cv.use_id(I2SAudioSpeaker),
+                    cv.Required(CONF_MICROPHONE): microphone.microphone_source_schema(),
                     cv.Optional(CONF_WINDOW, default="250ms"): cv.All(
                         cv.positive_time_period_milliseconds,
                         cv.Range(max=cv.TimePeriod(milliseconds=1000)),
@@ -564,6 +562,16 @@ FINAL_VALIDATE_SCHEMA = cv.All(
                 CONF_MICROPHONE
             ): microphone.final_validate_microphone_source_schema(
                 "micro_wake_word", sample_rate=16000
+            ),
+            cv.Optional(CONF_PLAYBACK_REJECTION): cv.Schema(
+                {
+                    cv.Required(
+                        CONF_MICROPHONE
+                    ): microphone.final_validate_microphone_source_schema(
+                        "micro_wake_word playback", sample_rate=16000
+                    ),
+                },
+                extra=cv.ALLOW_EXTRA,
             ),
         },
         extra=cv.ALLOW_EXTRA,
@@ -668,9 +676,10 @@ async def to_code(config):
             cg.add(var.add_wake_word_model(wake_word_model))
             rejection = config.get(CONF_PLAYBACK_REJECTION)
             if rejection and rejection[CONF_MODEL] == model_parameters[CONF_ID]:
-                cg.add_define("USE_I2S_AUDIO_PCM_LISTENER")
                 cg.add_define("USE_MICRO_WAKE_WORD_PLAYBACK")
-                speaker = await cg.get_variable(rejection[CONF_SPEAKER])
+                playback_mic = await microphone.microphone_source_to_code(
+                    rejection[CONF_MICROPHONE]
+                )
                 reference = WakeWordModel.new(
                     str(model_parameters[CONF_ID]) + "_playback",
                     prog_arr,
@@ -684,7 +693,7 @@ async def to_code(config):
                 )
                 cg.add(
                     var.set_playback_rejection(
-                        speaker,
+                        playback_mic,
                         wake_word_model,
                         reference,
                         rejection[CONF_WINDOW].total_milliseconds,
