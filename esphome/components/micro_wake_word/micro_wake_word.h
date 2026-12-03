@@ -190,6 +190,7 @@ class MicroWakeWord final : public Component
   uint32_t playback_window_ms_{};
   bool playback_matched_{};
   bool ignoring_playback_{};
+  std::atomic<bool> playback_audible_{};
   bool playback_above_{};
   bool playback_failed_{};
 #endif

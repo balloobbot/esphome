@@ -110,13 +110,15 @@ void MicroWakeWord::process_playback_() {
       }
       if (!this->playback_model_->get_unprocessed_probability_status())
         continue;
-      const bool audible = !this->playback_speaker_->get_mute_state() &&
-                           this->playback_speaker_->get_volume() >= speaker::SILENT_VOLUME_THRESHOLD;
-      const bool above = this->playback_model_->playback_detected() && audible;
-      if (above && !this->playback_above_) {
+      const bool above = this->playback_model_->playback_detected() && this->playback_audible_.load();
+      if (above) {
+        // The microphone can recognize a later part of the same word. Keep the
+        // window open while the outgoing word is still above threshold.
         this->matched_ms_ = block.time_ms;
         this->playback_matched_ = true;
-        ESP_LOGD("micro_wake_word", "Matched '%s' in playback", this->playback_model_->get_wake_word().c_str());
+        if (!this->playback_above_) {
+          ESP_LOGD("micro_wake_word", "Matched '%s' in playback", this->playback_model_->get_wake_word().c_str());
+        }
       }
       this->playback_above_ = above;
     }

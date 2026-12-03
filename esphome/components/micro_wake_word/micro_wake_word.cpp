@@ -28,8 +28,7 @@ static const ssize_t DETECTION_QUEUE_LENGTH = 5;
 static const size_t DATA_TIMEOUT_MS = 50;
 
 #if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(USE_MICRO_WAKE_WORD_PLAYBACK)
-// ESP32-P4 PIE-optimized esp-nn kernels (e.g. depthwise_conv_s8_ch1_pie) require
-// significantly more stack than other variants, causing stack protection faults at 3072.
+// Allow for the P4 optimized kernels or the additional playback inference call frames.
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
 #else
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 3072;
@@ -443,6 +442,12 @@ void MicroWakeWord::resume_task_() {
 }
 
 void MicroWakeWord::loop() {
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  if (this->playback_speaker_ != nullptr) {
+    this->playback_audible_.store(!this->playback_speaker_->get_mute_state() &&
+                                  this->playback_speaker_->get_volume() >= speaker::SILENT_VOLUME_THRESHOLD);
+  }
+#endif
   uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
   if (event_group_bits & EventGroupBits::ERROR_MEMORY) {
