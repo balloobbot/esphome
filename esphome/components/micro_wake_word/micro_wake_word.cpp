@@ -132,6 +132,24 @@ void MicroWakeWord::setup() {
     return;
   }
 
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  if (this->playback_speaker_ != nullptr) {
+    this->playback_queue_ = xQueueCreate(8, sizeof(PlaybackBlock));
+    if (this->playback_queue_ != nullptr &&
+        FrontendPopulateState(&this->frontend_config_, &this->playback_frontend_, 16000)) {
+      this->playback_speaker_->add_pcm_callback(
+          [this](const uint8_t *pcm, size_t frames, const audio::AudioStreamInfo &format) {
+            this->receive_playback_(pcm, frames, format);
+          });
+    } else {
+      ESP_LOGE(TAG, "Playback detection unavailable");
+      if (this->playback_queue_ != nullptr)
+        vQueueDelete(this->playback_queue_);
+      this->playback_queue_ = nullptr;
+    }
+  }
+#endif
+
   this->microphone_source_->add_data_callback([this](const microphone::AudioCapture &capture) {
     if (this->state_ == State::STOPPED) {
       return;
@@ -229,8 +247,8 @@ void MicroWakeWord::inference_task(void *params) {
           const int16_t *audio_data = reinterpret_cast<const int16_t *>(audio_source->data());
 
           size_t processed_samples = 0;
-          const bool feature_generated =
-              this_mww->generate_features_(audio_data, samples_available, features_buffer, &processed_samples);
+          const bool feature_generated = this_mww->generate_features_(
+              this_mww->frontend_state_, audio_data, samples_available, features_buffer, &processed_samples);
           audio_source->consume(processed_samples * sizeof(int16_t));
 
           if (feature_generated) {
@@ -414,6 +432,9 @@ void MicroWakeWord::resume_task_() {
 }
 
 void MicroWakeWord::loop() {
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  this->process_playback_();
+#endif
   uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
   if (event_group_bits & EventGroupBits::ERROR_MEMORY) {
@@ -560,11 +581,11 @@ void MicroWakeWord::set_state_(State state) {
   }
 }
 
-bool MicroWakeWord::generate_features_(const int16_t *audio_buffer, size_t samples_available,
+bool MicroWakeWord::generate_features_(FrontendState &frontend, const int16_t *audio_buffer, size_t samples_available,
                                        int8_t features_buffer[PREPROCESSOR_FEATURE_SIZE], size_t *processed_samples) {
   *processed_samples = 0;
   struct FrontendOutput frontend_output =
-      FrontendProcessSamples(&this->frontend_state_, audio_buffer, samples_available, processed_samples);
+      FrontendProcessSamples(&frontend, audio_buffer, samples_available, processed_samples);
 
   if (frontend_output.size == 0) {
     return false;
@@ -607,6 +628,24 @@ void MicroWakeWord::process_probabilities_() {
     if (model->get_unprocessed_probability_status()) {
       // Only detect wake words if there is a new probability since the last check
       DetectionEvent wake_word_state = model->determine_detected();
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+      if (model == this->playback_target_) {
+        if (!wake_word_state.detected) {
+          this->ignoring_playback_ = false;
+        } else if (this->ignoring_playback_) {
+          continue;
+        } else if (this->playback_matched_.load()) {
+          const uint32_t age_ms = millis() - this->matched_ms_.load();
+          if (age_ms <= this->playback_window_ms_) {
+            // Ignore this activation until it falls below threshold. Resetting the
+            // microphone model here would apply its cooldown to the user's next word.
+            this->ignoring_playback_ = true;
+            ESP_LOGD(TAG, "Ignoring '%s' from playback (%" PRIu32 " ms)", wake_word_state.wake_word->c_str(), age_ms);
+            continue;
+          }
+        }
+      }
+#endif
       if (wake_word_state.detected) {
 #ifdef USE_MICRO_WAKE_WORD_VAD
         if (vad_state.detected) {
