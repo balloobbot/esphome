@@ -27,7 +27,7 @@ static const ssize_t DETECTION_QUEUE_LENGTH = 5;
 
 static const size_t DATA_TIMEOUT_MS = 50;
 
-#ifdef CONFIG_IDF_TARGET_ESP32P4
+#if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(USE_MICRO_WAKE_WORD_PLAYBACK)
 // ESP32-P4 PIE-optimized esp-nn kernels (e.g. depthwise_conv_s8_ch1_pie) require
 // significantly more stack than other variants, causing stack protection faults at 3072.
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
@@ -238,6 +238,9 @@ void MicroWakeWord::inference_task(void *params) {
         }
 
         audio_source->fill(pdMS_TO_TICKS(DATA_TIMEOUT_MS));
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+        this_mww->process_playback_();
+#endif
 
         // The frontend buffers samples internally and only emits a feature once it has a full window, so we can
         // hand it whatever the source exposes. The frontend consumes at least one sample per call, so available()
@@ -268,6 +271,14 @@ void MicroWakeWord::inference_task(void *params) {
   xEventGroupSetBits(this_mww->event_group_, EventGroupBits::TASK_STOPPING);
 
   this_mww->unload_models_();
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  if (this_mww->playback_model_ != nullptr) {
+    this_mww->playback_model_->restart_playback_stream();
+    this_mww->playback_matched_ = false;
+    this_mww->playback_above_ = false;
+    this_mww->ignoring_playback_ = false;
+  }
+#endif
   this_mww->microphone_source_->stop();
   FrontendFreeStateContents(&this_mww->frontend_state_);
 
@@ -432,9 +443,6 @@ void MicroWakeWord::resume_task_() {
 }
 
 void MicroWakeWord::loop() {
-#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-  this->process_playback_();
-#endif
   uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
   if (event_group_bits & EventGroupBits::ERROR_MEMORY) {
@@ -634,8 +642,8 @@ void MicroWakeWord::process_probabilities_() {
           this->ignoring_playback_ = false;
         } else if (this->ignoring_playback_) {
           continue;
-        } else if (this->playback_matched_.load()) {
-          const uint32_t age_ms = millis() - this->matched_ms_.load();
+        } else if (this->playback_matched_) {
+          const uint32_t age_ms = millis() - this->matched_ms_;
           if (age_ms <= this->playback_window_ms_) {
             // Ignore this activation until it falls below threshold. Resetting the
             // microphone model here would apply its cooldown to the user's next word.

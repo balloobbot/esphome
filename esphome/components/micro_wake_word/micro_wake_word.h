@@ -186,9 +186,9 @@ class MicroWakeWord final : public Component
   uint32_t playback_rate_{};
   uint32_t last_pcm_ms_{};
   uint32_t next_sequence_{};
-  std::atomic<uint32_t> matched_ms_{};
+  uint32_t matched_ms_{};
   uint32_t playback_window_ms_{};
-  std::atomic<bool> playback_matched_{};
+  bool playback_matched_{};
   bool ignoring_playback_{};
   bool playback_above_{};
   bool playback_failed_{};
