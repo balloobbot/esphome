@@ -18,6 +18,11 @@ class I2SAudioSpeaker final : public I2SAudioSpeakerBase {
  public:
   void dump_config() override;
 
+#ifdef USE_I2S_AUDIO_PCM_LISTENER
+  // Runs on the speaker task. A null pointer represents silence padding.
+  template<typename F> void add_pcm_callback(F &&callback) { this->pcm_callback_.add(std::forward<F>(callback)); }
+#endif
+
   void set_i2s_comm_fmt(I2SCommFmt fmt) { this->i2s_comm_fmt_ = fmt; }
 
 #ifdef USE_I2S_AUDIO_FULL_DUPLEX
@@ -54,6 +59,9 @@ class I2SAudioSpeaker final : public I2SAudioSpeakerBase {
     return esp32_mono_swap_needed(stream_info) ? 2 : 1;
   }
 
+#ifdef USE_I2S_AUDIO_PCM_LISTENER
+  CallbackManager<void(const uint8_t *, size_t, const audio::AudioStreamInfo &)> pcm_callback_;
+#endif
   I2SCommFmt i2s_comm_fmt_{I2SCommFmt::STANDARD};
 };
 
