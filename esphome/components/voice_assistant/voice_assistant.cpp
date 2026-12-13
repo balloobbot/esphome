@@ -1457,6 +1457,8 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
         .set_announcement(true)
         .perform();
     this->continue_conversation_ = msg.start_conversation;
+    // A conversation that Home Assistant starts is not a double press
+    this->double_press_ = false;
 
     // Waiting for playback to start here too, not for it to finish.
     this->start_playback_timeout_(this->tts_playback_start_timeout_);
