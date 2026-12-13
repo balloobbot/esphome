@@ -307,9 +307,9 @@ class VoiceAssistant final : public Component {
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
 #ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
-  /// Play the audio of the live session
+  /// Play the audio stream of the live session
   void start_live_playback_();
-  /// Stop the audio of the live session, if it still plays
+  /// Stop the audio stream of the live session, if it still plays
   void end_live_session_();
 #endif
   bool start_udp_socket_();
