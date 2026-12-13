@@ -25,6 +25,11 @@ static constexpr uint32_t RUN_END_TIMEOUT_ID = 5;
 // Fallback for a run whose RUN_END never arrives
 static constexpr uint32_t RUN_END_TIMEOUT_MS = 2000;
 
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+// Fallback for a live session whose audio stream does not end after RUN_END
+static constexpr uint32_t LIVE_PLAYBACK_END_TIMEOUT_MS = 5000;
+#endif
+
 #ifdef SAMPLE_RATE_HZ
 #undef SAMPLE_RATE_HZ
 #endif
@@ -443,6 +448,8 @@ void VoiceAssistant::loop() {
         flags |= api::enums::VOICE_ASSISTANT_REQUEST_USE_WAKE_WORD;
       if (this->silence_detection_)
         flags |= api::enums::VOICE_ASSISTANT_REQUEST_USE_VAD;
+      if (this->double_press_)
+        flags |= api::enums::VOICE_ASSISTANT_REQUEST_DOUBLE_PRESS;
       api::VoiceAssistantAudioSettings audio_settings;
       audio_settings.noise_suppression_level = this->noise_suppression_level_;
       audio_settings.auto_gain = this->auto_gain_;
@@ -506,6 +513,7 @@ void VoiceAssistant::loop() {
         ESP_LOGD(TAG, "Streaming microphone");
         this->audio_mode_ = AUDIO_MODE_API;
         this->set_state_(State::STREAMING_MICROPHONE, State::STREAMING_MICROPHONE);
+        this->wake_word_verdict_pending_ = true;
         this->set_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID, this->wake_word_audio_timeout_, [this]() {
           ESP_LOGW(TAG, "Wake word was not accepted or rejected in time");
           this->request_stop();
@@ -522,6 +530,13 @@ void VoiceAssistant::loop() {
       break;  // State changed when udp server port received
     }
     case State::STREAMING_MICROPHONE: {
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+      if (this->live_session_ && (this->media_player_response_state_ == MediaPlayerResponseState::FINISHED)) {
+        ESP_LOGD(TAG, "Live session audio stopped");
+        this->request_stop();
+        break;
+      }
+#endif
       if (this->audio_mode_ == AUDIO_MODE_API) {
         this->stream_api_audio_();
       } else {
@@ -726,6 +741,7 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
     // on_client_connected re-arms the wake word, so a pipeline cut off by the disconnect fires no on_end
     this->end_pending_ = false;
     this->end_run_();
+    this->double_press_requested_ = false;
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
     this->wake_word_audio_requested_ = false;
 #endif
@@ -746,6 +762,7 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
   }
 
   this->api_client_ = client;
+  this->double_press_requested_ = (flags & api::enums::VOICE_ASSISTANT_SUBSCRIBE_DOUBLE_PRESS) != 0;
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   this->wake_word_audio_requested_ = (flags & api::enums::VOICE_ASSISTANT_SUBSCRIBE_WAKE_WORD_AUDIO) != 0;
   ESP_LOGD(TAG, "Wake word audio %s",
@@ -777,6 +794,11 @@ void VoiceAssistant::set_state_(State state) {
   if (this->wake_word_audio_buffering_ && is_microphone_streaming_state(old_state) &&
       !is_microphone_streaming_state(state)) {
     this->end_wake_word_audio_stream_();
+  }
+#endif
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+  if (state == State::IDLE && this->live_session_) {
+    this->end_live_session_();
   }
 #endif
   // Fire on_end now, or once RUN_END or its timeout arrives if Home Assistant's run is still open
@@ -986,6 +1008,35 @@ void VoiceAssistant::cancel_response_() {
 #endif
 }
 
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+void VoiceAssistant::start_live_playback_() {
+  this->media_player_response_state_ = MediaPlayerResponseState::URL_SENT;
+  this->media_player_->make_call().set_media_url(this->tts_response_url_).set_announcement(true).perform();
+  this->tts_response_url_.clear();
+  this->set_timeout(PLAYBACK_TIMEOUT_ID, this->tts_playback_start_timeout_, [this]() {
+    if (this->media_player_response_state_ != MediaPlayerResponseState::URL_SENT) {
+      return;
+    }
+    ESP_LOGW(TAG, "Live session audio did not start");
+    this->request_stop();
+    this->error_trigger_.trigger("live-playback-failed", "The audio of the live session did not start");
+  });
+}
+
+void VoiceAssistant::end_live_session_() {
+  this->live_session_ = false;
+  this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
+  if ((this->media_player_response_state_ == MediaPlayerResponseState::URL_SENT) ||
+      (this->media_player_response_state_ == MediaPlayerResponseState::PLAYING)) {
+    this->media_player_->make_call()
+        .set_command(media_player::MEDIA_PLAYER_COMMAND_STOP)
+        .set_announcement(true)
+        .perform();
+  }
+  this->media_player_response_state_ = MediaPlayerResponseState::IDLE;
+}
+#endif
+
 void VoiceAssistant::signal_stop_() {
   memset(&this->dest_addr_, 0, sizeof(this->dest_addr_));
   if (this->api_client_ == nullptr) {
@@ -1028,6 +1079,25 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         if (arg.name == "url") {
           this->tts_response_url_ = arg.value;
         }
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+        // A RUN_START of a pipeline that was stopped here must not start a session
+        if ((arg.name == "live") && (arg.value == "1") &&
+            ((this->state_ == State::STARTING_PIPELINE) || (this->desired_state_ == State::STREAMING_MICROPHONE))) {
+          this->live_session_ = true;
+        }
+#endif
+      }
+#endif
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+      if (this->live_session_) {
+        this->continue_conversation_ = false;
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+        // With a wake word to verify, WAKE_WORD_END starts the audio
+        if (!this->wake_word_verdict_pending_)
+#endif
+        {
+          this->start_live_playback_();
+        }
       }
 #endif
       this->defer([this]() { this->start_trigger_.trigger(); });
@@ -1037,6 +1107,11 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
     case api::enums::VOICE_ASSISTANT_WAKE_WORD_END: {
       ESP_LOGD(TAG, "Wake word detected");
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+      if (this->live_session_ && this->wake_word_verdict_pending_) {
+        this->start_live_playback_();
+      }
+#endif
       this->clear_wake_word_verdict_();
 #endif
       this->defer([this]() { this->wake_word_detected_trigger_.trigger(); });
@@ -1183,7 +1258,16 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       if ((this->state_ == State::START_PIPELINE) || (this->state_ == State::STARTING_PIPELINE) ||
           (this->state_ == State::STREAMING_MICROPHONE)) {
         // Microphone is running, stop it
-        this->set_state_(State::STOP_MICROPHONE, State::IDLE);
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+        if (this->live_session_) {
+          // RESPONSE_FINISHED waits for the end of the audio stream
+          this->set_state_(State::STOP_MICROPHONE, State::RESPONSE_FINISHED);
+          this->set_timeout(PLAYBACK_TIMEOUT_ID, LIVE_PLAYBACK_END_TIMEOUT_MS, [this]() { this->request_stop(); });
+        } else
+#endif
+        {
+          this->set_state_(State::STOP_MICROPHONE, State::IDLE);
+        }
       } else if (this->state_ == State::AWAITING_RESPONSE) {
         // No TTS start event ("nevermind")
         this->set_state_(State::IDLE, State::IDLE);
@@ -1339,6 +1423,23 @@ void VoiceAssistant::timer_tick_() {
 void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) {
 #ifdef USE_MEDIA_PLAYER
   if (this->media_player_ != nullptr) {
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+    if (msg.media_id.empty() && msg.start_conversation) {
+      // Home Assistant asks for a pipeline without an announcement, to hold a live session
+      const bool idle = this->state_ == State::IDLE;
+      if (idle) {
+        this->wake_word_.clear();
+        this->double_press_ = false;
+        this->request_start(false, true);
+      }
+      api::VoiceAssistantAnnounceFinished finished;
+      finished.success = idle;
+      if (!this->api_client_->send_message(finished)) {
+        API_LOG_MSG_DROPPED(TAG, "Announce-finished");
+      }
+      return;
+    }
+#endif
     this->tts_start_trigger_.trigger(msg.text);
 
     this->media_player_response_state_ = MediaPlayerResponseState::URL_SENT;
@@ -1462,7 +1563,10 @@ void VoiceAssistant::update_wake_word_audio_() {
 #endif
 }
 
-void VoiceAssistant::clear_wake_word_verdict_() { this->cancel_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID); }
+void VoiceAssistant::clear_wake_word_verdict_() {
+  this->wake_word_verdict_pending_ = false;
+  this->cancel_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID);
+}
 
 void VoiceAssistant::end_wake_word_audio_stream_() {
   // A chunk still held by an audio source stops its ring buffer from replacing old audio

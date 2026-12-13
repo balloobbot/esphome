@@ -43,6 +43,8 @@ enum VoiceAssistantFeature : uint32_t {
   FEATURE_START_CONVERSATION = 1 << 5,
   FEATURE_MULTI_CHANNEL_AUDIO = 1 << 6,
   FEATURE_WAKE_WORD_AUDIO = 1 << 7,
+  FEATURE_LIVE_SESSION = 1 << 8,
+  FEATURE_DOUBLE_PRESS = 1 << 9,
 };
 
 enum class State : uint8_t {
@@ -179,6 +181,12 @@ class VoiceAssistant final : public Component {
       flags |= VoiceAssistantFeature::FEATURE_START_CONVERSATION;
     }
 #endif
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+    flags |= VoiceAssistantFeature::FEATURE_LIVE_SESSION;
+#endif
+#ifdef USE_VOICE_ASSISTANT_DOUBLE_PRESS
+    flags |= VoiceAssistantFeature::FEATURE_DOUBLE_PRESS;
+#endif
 
     return flags;
   }
@@ -200,6 +208,20 @@ class VoiceAssistant final : public Component {
   bool is_running_or_continuous() const { return this->is_running() || this->is_continuous(); }
 
   void set_use_wake_word(bool use_wake_word) { this->use_wake_word_ = use_wake_word; }
+
+  /// The pipeline is a live session: the microphone stays open while the device plays the audio of the session.
+  bool is_live_session() const {
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+    return this->live_session_;
+#else
+    return false;
+#endif
+  }
+
+  /// The next pipeline starts from a double press. Home Assistant can use another pipeline for it.
+  void set_double_press(bool double_press) { this->double_press_ = double_press; }
+  /// The client asked for a pipeline on a double press.
+  bool is_double_press_requested() const { return this->double_press_requested_; }
 
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   void set_wake_word_audio(uint32_t buffer_duration_ms, uint32_t timeout_ms) {
@@ -284,6 +306,12 @@ class VoiceAssistant final : public Component {
   void end_run_();
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+  /// Play the audio of the live session
+  void start_live_playback_();
+  /// Stop the audio of the live session, if it still plays
+  void end_live_session_();
+#endif
   bool start_udp_socket_();
   void signal_stop_();
   void start_playback_timeout_(uint32_t timeout_ms);
@@ -409,11 +437,18 @@ class VoiceAssistant final : public Component {
   bool silence_detection_;
   bool continue_conversation_{false};
   bool udp_socket_running_{false};
+  bool double_press_{false};
+  bool double_press_requested_{false};
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+  bool live_session_{false};
+#endif
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   bool wake_word_audio_requested_{false};
   bool wake_word_audio_buffering_{false};
   bool start_with_detection_{false};
   bool streaming_before_response_{false};
+  // The scheduler cannot tell if the verdict timeout is still set
+  bool wake_word_verdict_pending_{false};
 #endif
 };
 

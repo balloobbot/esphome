@@ -1,6 +1,6 @@
 from esphome import automation, core
 import esphome.codegen as cg
-from esphome.components import media_player, micro_wake_word, microphone, speaker
+from esphome.components import audio, media_player, micro_wake_word, microphone, speaker
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BUFFER_DURATION,
@@ -15,7 +15,9 @@ from esphome.const import (
     CONF_SPEAKER,
     CONF_TIMEOUT,
 )
-from esphome.types import ConfigType
+from esphome.core import ID
+from esphome.cpp_generator import MockObj, TemplateArguments
+from esphome.types import ConfigType, TemplateArgsType
 
 AUTO_LOAD = ["audio", "ring_buffer", "socket"]
 DEPENDENCIES = ["api", "microphone"]
@@ -38,6 +40,8 @@ CONF_ON_TTS_STREAM_END = "on_tts_stream_end"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
 CONF_ON_WAKE_WORD_REJECTED = "on_wake_word_rejected"
 
+CONF_DOUBLE_PRESS = "double_press"
+CONF_LIVE_SESSION = "live_session"
 CONF_SILENCE_DETECTION = "silence_detection"
 CONF_USE_WAKE_WORD = "use_wake_word"
 CONF_VAD_THRESHOLD = "vad_threshold"
@@ -62,6 +66,19 @@ CONF_ON_TIMER_FINISHED = "on_timer_finished"
 CONF_ON_TIMER_TICK = "on_timer_tick"
 
 MAX_MICROPHONE_SOURCES = 2
+
+
+def _validate_live_session(config: ConfigType) -> ConfigType:
+    if not config[CONF_LIVE_SESSION]:
+        return config
+    if CONF_MEDIA_PLAYER not in config:
+        raise cv.Invalid(
+            f"'{CONF_LIVE_SESSION}' requires '{CONF_MEDIA_PLAYER}'",
+            path=[CONF_LIVE_SESSION],
+        )
+    # Compressed silence reaches the decoder late, so Home Assistant sends WAV
+    audio.request_wav_support()
+    return config
 
 
 voice_assistant_ns = cg.esphome_ns.namespace("voice_assistant")
@@ -95,6 +112,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Exclusive(CONF_SPEAKER, "output"): cv.use_id(speaker.Speaker),
             cv.Optional(CONF_USE_WAKE_WORD, default=False): cv.boolean,
+            cv.Optional(CONF_LIVE_SESSION, default=False): cv.boolean,
             cv.Optional(CONF_MICRO_WAKE_WORD): cv.use_id(micro_wake_word.MicroWakeWord),
             cv.Optional(CONF_WAKE_WORD_AUDIO): cv.Schema(
                 {
@@ -187,6 +205,7 @@ CONFIG_SCHEMA = cv.All(
     cv.key_requires((CONF_ON_TTS_STREAM_START, CONF_ON_TTS_STREAM_END), CONF_SPEAKER),
     cv.key_requires(CONF_WAKE_WORD_AUDIO, CONF_MICRO_WAKE_WORD),
     cv.key_requires(CONF_ON_WAKE_WORD_REJECTED, CONF_WAKE_WORD_AUDIO),
+    _validate_live_session,
 )
 
 FINAL_VALIDATE_SCHEMA = cv.All(
@@ -220,6 +239,8 @@ async def to_code(config: ConfigType) -> None:
     await cg.add_variable(var.set_speaker, config.get(CONF_SPEAKER))
 
     cg.add(var.set_use_wake_word(config[CONF_USE_WAKE_WORD]))
+    if config[CONF_LIVE_SESSION]:
+        cg.add_define("USE_VOICE_ASSISTANT_LIVE_SESSION")
 
     if wake_word_audio := config.get(CONF_WAKE_WORD_AUDIO):
         cg.add_define("USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO")
@@ -422,21 +443,43 @@ automation.register_apply_action(
     VOICE_ASSISTANT_ACTION_SCHEMA,
     automation.ApplyCall("request_start(true, true)"),
 )
-# wake_word defaults to "" so a start without one clears the previous wake word,
-# as the old action did.
-automation.register_apply_action(
+# wake_word defaults to "" and double_press to false so a start without them clears
+# the previous values.
+_START_SCHEMA = VOICE_ASSISTANT_ACTION_SCHEMA.extend(
+    {
+        cv.Optional(CONF_SILENCE_DETECTION, default=True): cv.boolean,
+        cv.Optional(CONF_WAKE_WORD, default=""): cv.templatable(cv.string),
+        cv.Optional(CONF_DOUBLE_PRESS, default=False): cv.boolean,
+    }
+)
+_start_builder = automation.apply_action_builder(
     "voice_assistant.start",
-    VOICE_ASSISTANT_ACTION_SCHEMA.extend(
-        {
-            cv.Optional(CONF_SILENCE_DETECTION, default=True): cv.boolean,
-            cv.Optional(CONF_WAKE_WORD, default=""): cv.templatable(cv.string),
-        }
-    ),
+    _START_SCHEMA,
     automation.ApplyField(CONF_WAKE_WORD, "set_wake_word", cg.std_string),
+    automation.ApplyField(CONF_DOUBLE_PRESS, "set_double_press", cg.bool_),
     automation.ApplyCall(
         "request_start(false, {})", ((CONF_SILENCE_DETECTION, cg.bool_),)
     ),
 )
+
+
+@automation.register_action(
+    "voice_assistant.start",
+    automation.ApplyAction,
+    _START_SCHEMA,
+    synchronous=True,
+)
+async def voice_assistant_start_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    if config[CONF_DOUBLE_PRESS]:
+        cg.add_define("USE_VOICE_ASSISTANT_DOUBLE_PRESS")
+    return await _start_builder(config, action_id, template_arg, args)
+
+
 automation.register_apply_action(
     "voice_assistant.stop",
     VOICE_ASSISTANT_ACTION_SCHEMA,
