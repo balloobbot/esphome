@@ -1071,11 +1071,12 @@ bool VoiceAssistant::echo_guard_mutes_() {
   if (!this->echo_guard_active_ || !this->live_session_) {
     return false;
   }
-  if (millis() - this->echo_guard_start_ms_ >= this->live_echo_guard_ms_) {
-    this->echo_guard_active_ = false;
-    return false;
-  }
-  return true;
+  // The speaker task can set both times at any moment. Read the clock last, so that no time is after it.
+  const uint32_t start = this->echo_guard_start_ms_;
+  const uint32_t audible = this->speaker_audible_ms_;
+  const uint32_t now = millis();
+  // Without audio for the tail, the speech ended, was cut, or pauses. Its echo is over, so the user can speak.
+  return (now - start < this->live_echo_guard_ms_) && (now - audible < this->live_echo_guard_tail_ms_);
 }
 
 void VoiceAssistant::end_live_session_() {

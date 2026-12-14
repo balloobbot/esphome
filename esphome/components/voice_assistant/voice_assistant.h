@@ -220,10 +220,13 @@ class VoiceAssistant final : public Component {
   }
 
 #ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
-  /// Send noise to Home Assistant, not the microphone, for this time after the start of each speech of a live
-  /// session. The echo canceller cancels the first part of speech that follows a silence badly, and the model
-  /// would hear itself.
+  /// Send noise to Home Assistant, not the microphone, for at most this time after the start of each speech of a
+  /// live session. The echo canceller cancels the first part of speech that follows a silence badly, and the
+  /// model would hear itself.
   void set_live_session_echo_guard(uint32_t guard_ms) { this->live_echo_guard_ms_ = guard_ms; }
+  /// The echo guard also ends this long after the last audio of the speech that is not silence. This is the time
+  /// that the audio needs to reach the speaker, plus the time that its echo stays in the microphone.
+  void set_live_session_echo_guard_tail(uint32_t tail_ms) { this->live_echo_guard_tail_ms_ = tail_ms; }
   /// The speaker got audio that is not silence. Safe to call from another task.
   void notify_speaker_audible();
 #endif
@@ -321,7 +324,7 @@ class VoiceAssistant final : public Component {
   void start_live_playback_();
   /// Stop the audio stream of the live session, if it still plays
   void end_live_session_();
-  /// The microphone audio is replaced with silence now
+  /// The microphone audio is replaced with noise now
   bool echo_guard_mutes_();
 #endif
   bool start_udp_socket_();
@@ -454,6 +457,7 @@ class VoiceAssistant final : public Component {
 #ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
   bool live_session_{false};
   uint32_t live_echo_guard_ms_{0};
+  uint32_t live_echo_guard_tail_ms_{0};
   std::atomic<uint32_t> speaker_audible_ms_{0};
   std::atomic<uint32_t> echo_guard_start_ms_{0};
   std::atomic<bool> echo_guard_active_{false};

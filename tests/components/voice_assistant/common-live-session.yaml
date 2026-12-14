@@ -54,6 +54,7 @@ voice_assistant:
   media_player: va_live_media_player_id
   live_session: true
   live_session_echo_guard: 1500ms
+  live_session_echo_guard_tail: 300ms
   on_start:
     - if:
         condition:

@@ -43,6 +43,7 @@ CONF_ON_WAKE_WORD_REJECTED = "on_wake_word_rejected"
 CONF_DOUBLE_PRESS = "double_press"
 CONF_LIVE_SESSION = "live_session"
 CONF_LIVE_SESSION_ECHO_GUARD = "live_session_echo_guard"
+CONF_LIVE_SESSION_ECHO_GUARD_TAIL = "live_session_echo_guard_tail"
 CONF_SILENCE_DETECTION = "silence_detection"
 CONF_USE_WAKE_WORD = "use_wake_word"
 CONF_VAD_THRESHOLD = "vad_threshold"
@@ -116,6 +117,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_LIVE_SESSION, default=False): cv.boolean,
             cv.Optional(
                 CONF_LIVE_SESSION_ECHO_GUARD
+            ): cv.positive_time_period_milliseconds,
+            cv.Optional(
+                CONF_LIVE_SESSION_ECHO_GUARD_TAIL, default="400ms"
             ): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_MICRO_WAKE_WORD): cv.use_id(micro_wake_word.MicroWakeWord),
             cv.Optional(CONF_WAKE_WORD_AUDIO): cv.Schema(
@@ -248,6 +252,11 @@ async def to_code(config: ConfigType) -> None:
         if CONF_LIVE_SESSION_ECHO_GUARD in config:
             cg.add(
                 var.set_live_session_echo_guard(config[CONF_LIVE_SESSION_ECHO_GUARD])
+            )
+            cg.add(
+                var.set_live_session_echo_guard_tail(
+                    config[CONF_LIVE_SESSION_ECHO_GUARD_TAIL]
+                )
             )
 
     if wake_word_audio := config.get(CONF_WAKE_WORD_AUDIO):
