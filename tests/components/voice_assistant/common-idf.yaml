@@ -54,6 +54,7 @@ voice_assistant:
       channels: 0
   speaker: va_speaker_id
   micro_wake_word: mww_id
+  max_active_wake_words: 1
   wake_word_audio:
     buffer_duration: 1500ms
     timeout: 2s

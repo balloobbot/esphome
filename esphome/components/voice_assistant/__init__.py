@@ -46,6 +46,7 @@ CONF_AUTO_GAIN = "auto_gain"
 CONF_NOISE_SUPPRESSION_LEVEL = "noise_suppression_level"
 CONF_VOLUME_MULTIPLIER = "volume_multiplier"
 
+CONF_MAX_ACTIVE_WAKE_WORDS = "max_active_wake_words"
 CONF_MICRO_WAKE_WORD = "micro_wake_word"
 CONF_WAKE_WORD = "wake_word"
 CONF_WAKE_WORD_AUDIO = "wake_word_audio"
@@ -96,6 +97,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Exclusive(CONF_SPEAKER, "output"): cv.use_id(speaker.Speaker),
             cv.Optional(CONF_USE_WAKE_WORD, default=False): cv.boolean,
             cv.Optional(CONF_MICRO_WAKE_WORD): cv.use_id(micro_wake_word.MicroWakeWord),
+            cv.Optional(CONF_MAX_ACTIVE_WAKE_WORDS): cv.int_range(min=1, max=255),
             cv.Optional(CONF_WAKE_WORD_AUDIO): cv.Schema(
                 {
                     cv.Optional(
@@ -186,6 +188,7 @@ CONFIG_SCHEMA = cv.All(
     ).extend(cv.COMPONENT_SCHEMA),
     cv.key_requires((CONF_ON_TTS_STREAM_START, CONF_ON_TTS_STREAM_END), CONF_SPEAKER),
     cv.key_requires(CONF_WAKE_WORD_AUDIO, CONF_MICRO_WAKE_WORD),
+    cv.key_requires(CONF_MAX_ACTIVE_WAKE_WORDS, CONF_MICRO_WAKE_WORD),
     cv.key_requires(CONF_ON_WAKE_WORD_REJECTED, CONF_WAKE_WORD_AUDIO),
 )
 
@@ -216,6 +219,9 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_microphone_source2(mic_source2))
 
     await cg.add_variable(var.set_micro_wake_word, config.get(CONF_MICRO_WAKE_WORD))
+    cg.add_optional(
+        var.set_max_active_wake_words, config.get(CONF_MAX_ACTIVE_WAKE_WORDS)
+    )
     await cg.add_variable(var.set_media_player, config.get(CONF_MEDIA_PLAYER))
     await cg.add_variable(var.set_speaker, config.get(CONF_SPEAKER))
 

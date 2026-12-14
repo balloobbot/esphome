@@ -8,7 +8,6 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
-#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
 
@@ -1378,11 +1377,16 @@ void VoiceAssistant::on_set_configuration(const std::vector<std::string> &active
       model->disable();
     }
 
-    // Enable only active wake words
+    // Enable only active wake words, up to the configured maximum
+    uint8_t enabled = 0;
     for (const auto &ww_id : active_wake_words) {
+      if (enabled >= this->max_active_wake_words_) {
+        break;
+      }
       for (auto &model : this->micro_wake_word_->get_wake_words()) {
         if (model->get_id() == ww_id) {
           model->enable();
+          enabled++;
           ESP_LOGD(TAG, "Enabled wake word: %s (id=%s)", model->get_wake_word().c_str(), model->get_id().c_str());
         }
       }
@@ -1397,11 +1401,9 @@ const Configuration &VoiceAssistant::get_configuration() {
 
 #ifdef USE_MICRO_WAKE_WORD
   if (this->micro_wake_word_) {
-    auto wake_words = this->micro_wake_word_->get_wake_words();
-    // Home Assistant offers a primary and a secondary wake word
-    this->config_.max_active_wake_words = std::min<uint32_t>(wake_words.size(), 2);
+    this->config_.max_active_wake_words = this->max_active_wake_words_;
 
-    for (auto &model : wake_words) {
+    for (auto &model : this->micro_wake_word_->get_wake_words()) {
       if (model->is_enabled()) {
         this->config_.active_wake_words.push_back(model->get_id());
       }

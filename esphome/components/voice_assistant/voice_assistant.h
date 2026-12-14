@@ -130,6 +130,9 @@ class VoiceAssistant final : public Component {
   void set_microphone_source2(microphone::MicrophoneSource *mic_source2) { this->mic_source2_ = mic_source2; }
 #ifdef USE_MICRO_WAKE_WORD
   void set_micro_wake_word(micro_wake_word::MicroWakeWord *mww) { this->micro_wake_word_ = mww; }
+  void set_max_active_wake_words(uint8_t max_active_wake_words) {
+    this->max_active_wake_words_ = max_active_wake_words;
+  }
 #endif
 #ifdef USE_SPEAKER
   void set_speaker(speaker::Speaker *speaker) {
@@ -401,6 +404,9 @@ class VoiceAssistant final : public Component {
   bool use_wake_word_;
   uint8_t noise_suppression_level_;
   uint8_t auto_gain_;
+#ifdef USE_MICRO_WAKE_WORD
+  uint8_t max_active_wake_words_{2};
+#endif
   bool continuous_{false};
   // A pipeline was requested and on_end has not fired for it yet
   bool end_pending_{false};
