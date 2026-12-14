@@ -5,6 +5,8 @@ esphome:
           id: source_speaker_1_id
           decibel_reduction: 255
           duration: 1s
+      - lambda: |-
+          id(source_speaker_1_id).set_audible_audio_callback([]() {});
 
 speaker:
   - platform: i2s_audio
