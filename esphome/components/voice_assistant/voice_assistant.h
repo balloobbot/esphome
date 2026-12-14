@@ -220,8 +220,9 @@ class VoiceAssistant final : public Component {
   }
 
 #ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
-  /// Send silence to Home Assistant for this time after the start of each speech of a live session. The echo
-  /// canceller cancels the first part of speech that follows a silence badly, and the model would hear itself.
+  /// Send noise to Home Assistant, not the microphone, for this time after the start of each speech of a live
+  /// session. The echo canceller cancels the first part of speech that follows a silence badly, and the model
+  /// would hear itself.
   void set_live_session_echo_guard(uint32_t guard_ms) { this->live_echo_guard_ms_ = guard_ms; }
   /// The speaker got audio that is not silence. Safe to call from another task.
   void notify_speaker_audible();

@@ -41,7 +41,20 @@ static const size_t RING_BUFFER_SIZE = RING_BUFFER_SAMPLES * sizeof(int16_t);
 static const size_t SEND_BUFFER_SAMPLES = 32 * SAMPLE_RATE_HZ / 1000;  // 32ms * 16kHz / 1000ms
 static const size_t SEND_BUFFER_SIZE = SEND_BUFFER_SAMPLES * sizeof(int16_t);
 #ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
-static const uint8_t SILENCE[SEND_BUFFER_SIZE] = {};
+// Bits of the noise that the echo guard sends. Channel 1 has no automatic gain, so its noise floor is lower.
+static constexpr uint8_t LIVE_ECHO_GUARD_NOISE_BITS = 10;
+static constexpr uint8_t LIVE_ECHO_GUARD_NOISE2_BITS = 5;
+static int16_t echo_guard_noise[SEND_BUFFER_SAMPLES];
+static int16_t echo_guard_noise2[SEND_BUFFER_SAMPLES];
+
+static void fill_echo_guard_noise(int16_t *noise, uint8_t bits) {
+  uint32_t state = random_uint32();
+  for (size_t i = 0; i < SEND_BUFFER_SAMPLES; i++) {
+    state = state * 1664525UL + 1013904223UL;
+    noise[i] = static_cast<int16_t>(state >> (32 - bits)) - (1 << (bits - 1));
+  }
+}
+
 // Speech that starts after this time without audio counts as a new start for the echo guard
 static const uint32_t LIVE_ECHO_GUARD_SILENCE_MS = 1000;
 #endif
@@ -326,9 +339,12 @@ void VoiceAssistant::stream_api_audio_() {
 
 #ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
     if (this->echo_guard_mutes_()) {
-      msg.data = SILENCE;
+      // Voice activity detection takes the step from digital silence back to audio as speech, so send noise
+      fill_echo_guard_noise(echo_guard_noise, LIVE_ECHO_GUARD_NOISE_BITS);
+      msg.data = reinterpret_cast<const uint8_t *>(echo_guard_noise);
       if (this->audio_source2_ != nullptr) {
-        msg.data2 = SILENCE;
+        fill_echo_guard_noise(echo_guard_noise2, LIVE_ECHO_GUARD_NOISE2_BITS);
+        msg.data2 = reinterpret_cast<const uint8_t *>(echo_guard_noise2);
       }
     }
 #endif
