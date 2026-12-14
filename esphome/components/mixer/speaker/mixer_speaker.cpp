@@ -22,6 +22,10 @@ static const uint32_t TRANSFER_BUFFER_DURATION_MS = 50;
 static const uint32_t TASK_DELAY_MS = 25;
 static const uint32_t MIXER_AUTO_STOP_DEBOUNCE_MS = 200;
 
+// A 16 bit sample above this level is audio that the user can hear, about -41 dBFS
+static const int16_t AUDIBLE_SAMPLE_LEVEL = 300;
+static const size_t AUDIBLE_SAMPLE_STEP = 8;
+
 static const size_t TASK_STACK_SIZE = 4096;
 
 ESPHOME_LOG_TAG(TAG, "speaker_mixer");
@@ -225,6 +229,16 @@ size_t SourceSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_
     bytes_written = temp_ring_buffer->write_without_replacement(data, length, ticks_to_wait);
     if (bytes_written > 0) {
       this->last_seen_data_ms_ = millis();
+      if (this->audible_audio_callback_ && (this->audio_stream_info_.get_bits_per_sample() == 16)) {
+        // One sample in each AUDIBLE_SAMPLE_STEP is enough to tell speech from silence
+        for (size_t i = 0; i + 1 < bytes_written; i += 2 * AUDIBLE_SAMPLE_STEP) {
+          const int16_t sample = static_cast<int16_t>(data[i] | (data[i + 1] << 8));
+          if ((sample > AUDIBLE_SAMPLE_LEVEL) || (sample < -AUDIBLE_SAMPLE_LEVEL)) {
+            this->audible_audio_callback_();
+            break;
+          }
+        }
+      }
     }
   } else {
     // Delay to avoid repeatedly hammering while waiting for the speaker to start

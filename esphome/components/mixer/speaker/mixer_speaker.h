@@ -16,6 +16,7 @@
 #include <freertos/event_groups.h>
 
 #include <atomic>
+#include <functional>
 
 namespace esphome::mixer_speaker {
 
@@ -90,6 +91,11 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
   void set_parent(MixerSpeaker *parent) { this->parent_ = parent; }
   void set_timeout(uint32_t ms) { this->timeout_ms_ = ms; }
 
+  /// @brief Sets a callback for audio that is not silence. It runs in the task that calls play().
+  void set_audible_audio_callback(std::function<void()> &&callback) {
+    this->audible_audio_callback_ = std::move(callback);
+  }
+
   std::weak_ptr<audio::RingBufferAudioSource> get_audio_source() { return this->audio_source_; }
 
  protected:
@@ -106,6 +112,7 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
 
   uint32_t buffer_duration_ms_;
   uint32_t last_seen_data_ms_{0};
+  std::function<void()> audible_audio_callback_;
   optional<uint32_t> timeout_ms_;
   bool stop_gracefully_{false};
 

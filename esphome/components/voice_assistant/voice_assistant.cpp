@@ -40,6 +40,11 @@ static const size_t RING_BUFFER_SAMPLES = 512 * SAMPLE_RATE_HZ / 1000;  // 512 m
 static const size_t RING_BUFFER_SIZE = RING_BUFFER_SAMPLES * sizeof(int16_t);
 static const size_t SEND_BUFFER_SAMPLES = 32 * SAMPLE_RATE_HZ / 1000;  // 32ms * 16kHz / 1000ms
 static const size_t SEND_BUFFER_SIZE = SEND_BUFFER_SAMPLES * sizeof(int16_t);
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+static const uint8_t SILENCE[SEND_BUFFER_SIZE] = {};
+// Speech that starts after this time without audio counts as a new start for the echo guard
+static const uint32_t LIVE_ECHO_GUARD_SILENCE_MS = 1000;
+#endif
 static const size_t RECEIVE_SIZE = 1024;
 // Stall watchdog, re-armed from loop() while playback runs. Waiting for playback
 // to start uses tts_playback_start_timeout_ instead (home-assistant-voice-pe#621).
@@ -318,6 +323,15 @@ void VoiceAssistant::stream_api_audio_() {
       msg.data2 = this->audio_source2_->data();
       msg.data2_len = available2;
     }
+
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+    if (this->echo_guard_mutes_()) {
+      msg.data = SILENCE;
+      if (this->audio_source2_ != nullptr) {
+        msg.data2 = SILENCE;
+      }
+    }
+#endif
 
     if (!this->api_client_->send_message(msg)) {
       // Keep the chunk exposed and retry next pass, the same shape as
@@ -1028,8 +1042,29 @@ void VoiceAssistant::start_live_playback_() {
   this->tts_response_url_.clear();
 }
 
+void VoiceAssistant::notify_speaker_audible() {
+  const uint32_t now = millis();
+  if (this->live_session_ && (now - this->speaker_audible_ms_ > LIVE_ECHO_GUARD_SILENCE_MS)) {
+    this->echo_guard_start_ms_ = now;
+    this->echo_guard_active_ = true;
+  }
+  this->speaker_audible_ms_ = now;
+}
+
+bool VoiceAssistant::echo_guard_mutes_() {
+  if (!this->echo_guard_active_ || !this->live_session_) {
+    return false;
+  }
+  if (millis() - this->echo_guard_start_ms_ >= this->live_echo_guard_ms_) {
+    this->echo_guard_active_ = false;
+    return false;
+  }
+  return true;
+}
+
 void VoiceAssistant::end_live_session_() {
   this->live_session_ = false;
+  this->echo_guard_active_ = false;
   this->tts_response_url_.clear();
   this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
   if ((this->media_player_response_state_ == MediaPlayerResponseState::URL_SENT) ||
