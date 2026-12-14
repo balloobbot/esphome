@@ -8,6 +8,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
 
@@ -1396,9 +1397,11 @@ const Configuration &VoiceAssistant::get_configuration() {
 
 #ifdef USE_MICRO_WAKE_WORD
   if (this->micro_wake_word_) {
-    this->config_.max_active_wake_words = 1;
+    auto wake_words = this->micro_wake_word_->get_wake_words();
+    // Home Assistant offers a primary and a secondary wake word
+    this->config_.max_active_wake_words = std::min<uint32_t>(wake_words.size(), 2);
 
-    for (auto &model : this->micro_wake_word_->get_wake_words()) {
+    for (auto &model : wake_words) {
       if (model->is_enabled()) {
         this->config_.active_wake_words.push_back(model->get_id());
       }
