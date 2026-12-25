@@ -590,6 +590,7 @@ async def to_code(config: ConfigType) -> None:
 
     # sendspin-cpp library
     esp32.add_idf_component(name="sendspin/sendspin-cpp", ref="0.10.0")
+    esp32.add_idf_component(name="espressif/esp_websocket_client", ref="1.9.0")
     # esp_websocket_client links esp_tls even for ws:// connections.
     esp32.request_tls()
 
